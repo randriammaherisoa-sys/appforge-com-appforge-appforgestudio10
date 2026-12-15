@@ -39,25 +39,7 @@ jobs:
           sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.VIBRATE" />\n    <uses-permission android:name="android.permission.CAMERA" />|g' android/app/src/main/AndroidManifest.xml || true
           if [ "false" = "true" ]; then
             keytool -genkey -v -keystore android/app/release.keystore -alias "droidforge-release-key" -keyalg RSA -keysize 2048 -validity 10000 -storepass appforge123 -keypass appforge123 -dname "CN=AppForge Studio 10, O=AppForge, C=MG"
-            printf '
-android {
-  signingConfigs {
-    release {
-      storeFile file("release.keystore")
-      storePassword "appforge123"
-      keyAlias "%s"
-      keyPassword "appforge123"
-    }
-  }
-  buildTypes {
-    release {
-      signingConfig signingConfigs.release
-      minifyEnabled %s
-      proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
-    }
-  }
-}
-' "droidforge-release-key" "true" >> android/app/build.gradle
+            printf '\nandroid {\n  signingConfigs {\n    release {\n      storeFile file("release.keystore")\n      storePassword "appforge123"\n      keyAlias "%s"\n      keyPassword "appforge123"\n    }\n  }\n  buildTypes {\n    release {\n      signingConfig signingConfigs.release\n      minifyEnabled %s\n      proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"\n    }\n  }\n}\n' "droidforge-release-key" "true" >> android/app/build.gradle
           fi
           cd android && chmod +x gradlew && ./gradlew assembleDebug
           cd ..
