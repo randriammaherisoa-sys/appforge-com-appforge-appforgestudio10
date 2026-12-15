@@ -1,0 +1,8 @@
+{
+  "appId": "com.appforge.appforgestudio10",
+  "appName": "AppForge Studio 1.0",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
