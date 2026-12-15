@@ -6114,25 +6114,7 @@ jobs:
           ${permsXml ? `sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|${permsXml}|g' android/app/src/main/AndroidManifest.xml || true` : ''}
           if [ "${proj.releaseSigned}" = "true" ]; then
             keytool -genkey -v -keystore android/app/release.keystore -alias "${proj.keystoreAlias || 'appforge'}" -keyalg RSA -keysize 2048 -validity 10000 -storepass appforge123 -keypass appforge123 -dname "CN=${proj.name.replace(/[^a-zA-Z0-9 ]/g, '')}, O=AppForge, C=MG"
-            cat << 'EOF' >> android/app/build.gradle
-android {
-  signingConfigs {
-    release {
-      storeFile file('release.keystore')
-      storePassword 'appforge123'
-      keyAlias '${proj.keystoreAlias || 'appforge'}'
-      keyPassword 'appforge123'
-    }
-  }
-  buildTypes {
-    release {
-      signingConfig signingConfigs.release
-      minifyEnabled ${proj.r8Minify !== false}
-      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-    }
-  }
-}
-EOF
+            printf '\nandroid {\n  signingConfigs {\n    release {\n      storeFile file("release.keystore")\n      storePassword "appforge123"\n      keyAlias "%s"\n      keyPassword "appforge123"\n    }\n  }\n  buildTypes {\n    release {\n      signingConfig signingConfigs.release\n      minifyEnabled %s\n      proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"\n    }\n  }\n}\n' "${proj.keystoreAlias || 'appforge'}" "${proj.r8Minify !== false}" >> android/app/build.gradle
           fi
           cd android && chmod +x gradlew && ./gradlew ${gradleTask}
           cd ..
@@ -6458,10 +6440,14 @@ jobs:
         shell: bash
         run: |
           if [ -d "app_src" ] && [ -f "app_src/package.json" ]; then
-            cd app_src && npm install && npm run build
-            cd ..
+            (
+              cd app_src
+              for i in 1 2 3; do npm install --no-audit --no-fund && break || sleep 5; done
+              npm run build -- --base=./ || npm run build
+            )
             rm -rf www && mkdir -p www
             if [ -d "app_src/dist" ]; then cp -r app_src/dist/* www/; elif [ -d "app_src/build" ]; then cp -r app_src/build/* www/; fi
+            if [ -f "www/index.html" ]; then sed -i 's|src="/|src="./|g; s|href="/|href="./|g' www/index.html || true; fi
           fi
       - name: Install Electron & Package Windows Setup.exe
         shell: bash
@@ -6594,6 +6580,7 @@ on:
   push:
     branches: [ main, master ]
     paths-ignore: [ 'dist/**' ]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -6607,11 +6594,13 @@ jobs:
       - name: Compile with PyInstaller
         shell: bash
         run: |
-          pip install pyinstaller
+          python -m pip install --upgrade pip pyinstaller
           if [ -f "requirements.txt" ]; then pip install -r requirements.txt; fi
-          pyinstaller --onefile --name "${repoSlug}" "${entryPy}"
-          mkdir -p dist
-          cp "dist/${repoSlug}.exe" "dist/${cleanExeName}" || true
+          mkdir -p build_dist dist
+          pyinstaller --onefile --distpath build_dist --name "${repoSlug}" "${entryPy}"
+          FOUND_PY_EXE=$(find build_dist -maxdepth 1 -type f -name "*.exe" | head -n 1)
+          if [ -z "$FOUND_PY_EXE" ]; then echo "Aucun executable Python genere"; exit 1; fi
+          cp "$FOUND_PY_EXE" "dist/${cleanExeName}"
       - name: Commit Python EXE
         shell: bash
         run: |
@@ -6621,6 +6610,11 @@ jobs:
           git add -f "dist/${cleanExeName}"
           git commit -m "build: publish ${cleanExeName} [skip ci]" || true
           git push || true
+      - name: Upload Python EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${repoSlug}-exe
+          path: dist/${cleanExeName}
 `;
                 await upsertGithubFile(owner, repoSlug, '.github/workflows/python-win.yml', toBase64Utf8(pyWorkflow), 'ci: pyinstaller build', token);
                 appendBuildLog(logs, `[PYTHON] Compilation PyInstaller (--onefile) sur ${entryPy}...`);
@@ -6687,18 +6681,19 @@ jobs:
                 }
 
                 const flutterCmd = targetPlatform === 'windows'
-                    ? `flutter build windows --release && powershell Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath dist/${repoSlug}-win.zip && cp build/windows/x64/runner/Release/*.exe dist/${cleanFileName}`
+                    ? `flutter config --enable-windows-desktop && if [ ! -d "windows" ]; then flutter create --platforms=windows .; fi && flutter build windows --release && FOUND_FL_EXE=$(find build/windows -type f -name "*.exe" | head -n 1) && cp "$FOUND_FL_EXE" "dist/${cleanFileName}"`
                     : (targetPlatform === 'web'
-                        ? `flutter build web --release && cd build/web && zip -r ../../dist/${cleanFileName} . && cd ../..`
+                        ? `flutter config --enable-web && if [ ! -d "web" ]; then flutter create --platforms=web .; fi && flutter build web --release && python3 -m zipfile -c "dist/${cleanFileName}" build/web/*`
                         : (targetPlatform === 'aab'
-                            ? `flutter build appbundle --release && cp build/app/outputs/bundle/release/app-release.aab dist/${cleanFileName}`
-                            : `flutter build apk --release && cp build/app/outputs/flutter-apk/app-release.apk dist/${cleanFileName}`));
+                            ? `if [ ! -d "android" ]; then flutter create --platforms=android .; fi && flutter build appbundle --release && cp build/app/outputs/bundle/release/app-release.aab "dist/${cleanFileName}"`
+                            : `if [ ! -d "android" ]; then flutter create --platforms=android .; fi && flutter build apk --release && cp build/app/outputs/flutter-apk/app-release.apk "dist/${cleanFileName}"`));
 
                 const flutterWorkflow = `name: Flutter Native Build
 on:
   push:
     branches: [ main, master ]
     paths-ignore: [ 'dist/**' ]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -6724,6 +6719,11 @@ jobs:
           git add -f "dist/${cleanFileName}"
           git commit -m "build: publish ${cleanFileName} [skip ci]" || true
           git push || true
+      - name: Upload Flutter Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${repoSlug}-${ext}
+          path: dist/${cleanFileName}
 `;
                 await upsertGithubFile(owner, repoSlug, '.github/workflows/flutter-build.yml', toBase64Utf8(flutterWorkflow), 'ci: flutter build', token);
                 appendBuildLog(logs, `[FLUTTER] Exécution de flutter build ${targetPlatform} --release...`);
@@ -6794,6 +6794,7 @@ on:
   push:
     branches: [ main, master ]
     paths-ignore: [ 'dist/**' ]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -6808,6 +6809,9 @@ jobs:
       - name: Export Godot Project
         run: |
           mkdir -p dist
+          if [ ! -f "export_presets.cfg" ]; then
+            printf '[preset.0]\nname="Android"\nplatform="Android"\nrunnable=true\nexport_path="dist/%s.apk"\n\n[preset.1]\nname="Windows Desktop"\nplatform="Windows Desktop"\nrunnable=true\nexport_path="dist/%s.exe"\n' "${repoSlug}" "${repoSlug}" > export_presets.cfg
+          fi
           godot --headless --export-release "${godotPreset}" "dist/${cleanFileName}"
       - name: Commit Godot Build
         run: |
@@ -6817,6 +6821,11 @@ jobs:
           git add -f "dist/${cleanFileName}"
           git commit -m "build: publish ${cleanFileName} [skip ci]" || true
           git push || true
+      - name: Upload Godot Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${repoSlug}-${ext}
+          path: dist/${cleanFileName}
 `;
                 await upsertGithubFile(owner, repoSlug, '.github/workflows/godot-export.yml', toBase64Utf8(godotWorkflow), 'ci: godot export', token);
                 appendBuildLog(logs, `[GODOT] Exportation Headless (${godotPreset}) démarrée...`);
