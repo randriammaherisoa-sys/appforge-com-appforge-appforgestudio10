@@ -6114,7 +6114,7 @@ jobs:
           ${permsXml ? `sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|${permsXml}|g' android/app/src/main/AndroidManifest.xml || true` : ''}
           if [ "${proj.releaseSigned}" = "true" ]; then
             keytool -genkey -v -keystore android/app/release.keystore -alias "${proj.keystoreAlias || 'appforge'}" -keyalg RSA -keysize 2048 -validity 10000 -storepass appforge123 -keypass appforge123 -dname "CN=${proj.name.replace(/[^a-zA-Z0-9 ]/g, '')}, O=AppForge, C=MG"
-            printf '\nandroid {\n  signingConfigs {\n    release {\n      storeFile file("release.keystore")\n      storePassword "appforge123"\n      keyAlias "%s"\n      keyPassword "appforge123"\n    }\n  }\n  buildTypes {\n    release {\n      signingConfig signingConfigs.release\n      minifyEnabled %s\n      proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"\n    }\n  }\n}\n' "${proj.keystoreAlias || 'appforge'}" "${proj.r8Minify !== false}" >> android/app/build.gradle
+            printf '\\nandroid {\\n  signingConfigs {\\n    release {\\n      storeFile file("release.keystore")\\n      storePassword "appforge123"\\n      keyAlias "%s"\\n      keyPassword "appforge123"\\n    }\\n  }\\n  buildTypes {\\n    release {\\n      signingConfig signingConfigs.release\\n      minifyEnabled %s\\n      proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"\\n    }\\n  }\\n}\\n' "${proj.keystoreAlias || 'appforge'}" "${proj.r8Minify !== false}" >> android/app/build.gradle
           fi
           cd android && chmod +x gradlew && ./gradlew ${gradleTask}
           cd ..
@@ -6810,7 +6810,7 @@ jobs:
         run: |
           mkdir -p dist
           if [ ! -f "export_presets.cfg" ]; then
-            printf '[preset.0]\nname="Android"\nplatform="Android"\nrunnable=true\nexport_path="dist/%s.apk"\n\n[preset.1]\nname="Windows Desktop"\nplatform="Windows Desktop"\nrunnable=true\nexport_path="dist/%s.exe"\n' "${repoSlug}" "${repoSlug}" > export_presets.cfg
+            printf '[preset.0]\\nname="Android"\\nplatform="Android"\\nrunnable=true\\nexport_path="dist/%s.apk"\\n\\n[preset.1]\\nname="Windows Desktop"\\nplatform="Windows Desktop"\\nrunnable=true\\nexport_path="dist/%s.exe"\\n' "${repoSlug}" "${repoSlug}" > export_presets.cfg
           fi
           godot --headless --export-release "${godotPreset}" "dist/${cleanFileName}"
       - name: Commit Godot Build
