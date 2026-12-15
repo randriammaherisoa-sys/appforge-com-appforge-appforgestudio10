@@ -1,0 +1,80 @@
+name: Build Android Package (.APK)
+on:
+  push:
+    branches: [ main, master ]
+    paths-ignore:
+      - 'dist/**'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - name: Build Web Bundle if Node/React Project
+        run: |
+          if [ -d "app_src" ] && [ -f "app_src/package.json" ]; then
+            cd app_src && npm install && npm run build
+            cd ..
+            rm -rf www && mkdir -p www
+            if [ -d "app_src/dist" ]; then cp -r app_src/dist/* www/; elif [ -d "app_src/build" ]; then cp -r app_src/build/* www/; fi
+          fi
+      - name: Setup Capacitor & Compile Android
+        run: |
+          npm install
+          npx cap add android
+          npx cap sync android
+          sed -i 's/minSdkVersion = .*/minSdkVersion = 24/g' android/variables.gradle || true
+          sed -i 's/targetSdkVersion = .*/targetSdkVersion = 35/g' android/variables.gradle || true
+          sed -i 's/versionCode 1/versionCode 1/g' android/app/build.gradle || true
+          sed -i 's/versionName "1.0"/versionName "1.0.0"/g' android/app/build.gradle || true
+          sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.VIBRATE" />\n    <uses-permission android:name="android.permission.CAMERA" />|g' android/app/src/main/AndroidManifest.xml || true
+          if [ "false" = "true" ]; then
+            keytool -genkey -v -keystore android/app/release.keystore -alias "droidforge-release-key" -keyalg RSA -keysize 2048 -validity 10000 -storepass appforge123 -keypass appforge123 -dname "CN=AppForge Studio 10, O=AppForge, C=MG"
+            cat << 'EOF' >> android/app/build.gradle
+android {
+  signingConfigs {
+    release {
+      storeFile file('release.keystore')
+      storePassword 'appforge123'
+      keyAlias 'droidforge-release-key'
+      keyPassword 'appforge123'
+    }
+  }
+  buildTypes {
+    release {
+      signingConfig signingConfigs.release
+      minifyEnabled true
+      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+    }
+  }
+}
+EOF
+          fi
+          cd android && chmod +x gradlew && ./gradlew assembleDebug
+          cd ..
+          mkdir -p dist
+          FOUND_PKG=$(find android/app/build/outputs -type f -name "*.apk" | head -n 1)
+          if [ -z "$FOUND_PKG" ]; then echo "Aucun binaire généré"; exit 1; fi
+          cp "$FOUND_PKG" "dist/appforge-com-appforge-appforgestudio10.apk"
+      - name: Commit Binary for Direct Download
+        run: |
+          git config user.name "AppForge Bot"
+          git config user.email "bot@appforge.studio"
+          git pull --rebase origin main || git pull --rebase origin master || true
+          git add -f "dist/appforge-com-appforge-appforgestudio10.apk"
+          git commit -m "build: publish appforge-com-appforge-appforgestudio10.apk [skip ci]" || true
+          git push || true
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: appforge-com-appforge-appforgestudio10-apk
+          path: dist/appforge-com-appforge-appforgestudio10.apk
